@@ -280,13 +280,15 @@
     <main id="qaList" class="qa-list"></main>
   </div>
 
- <script>
+ <<script>
     // ==========================================
-    // MIS 進階指令密碼設定（可自行修改下方密碼）
+    // 1. 系統與連線設定
     // ==========================================
     const MIS_UNLOCK_PASSCODE = "mis888";
+    const STORAGE_KEY = "IT_QA_PORTAL_CSV_DATA_V1";
+    const SHEET_CSV_URL = "https://docs.google.com/spreadsheets/d/e/2PACX-1vRKns8wOmINX9t3z9AURzZ_p1Kj0lier1rvFutfS9gCEyni6xXb0PV3YQ3xZ2a-Ep1alke1Cnimo9RQ/pub?gid=0&single=true&output=csv";
 
-    // 預設種子資料（對應 Google Sheets QA_知識庫）
+    // 預設種子資料（離線或初次載入備援）
     const defaultQaData = [
       {
         id: "QA-001",
@@ -369,23 +371,64 @@
     ];
 
     let currentScope = "ALL";
-const STORAGE_KEY = "IT_QA_PORTAL_CSV_DATA_V1";
+    let showMis = false;
 
-let qaData = (() => {
-  try {
-    const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved) {
-      const parsed = JSON.parse(saved);
-      if (Array.isArray(parsed) && parsed.length > 0) {
-        return parsed;
+    let qaData = (() => {
+      try {
+        const saved = localStorage.getItem(STORAGE_KEY);
+        if (saved) {
+          const parsed = JSON.parse(saved);
+          if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+        }
+      } catch (err) {
+        console.warn("讀取 localStorage 失敗，改用預設資料：", err);
+      }
+      return defaultQaData;
+    })();
+
+    // 共用：將 CSV 列陣列轉換為標準 Q&A 物件陣列（對應 A~K 欄）
+    function mapCsvRowsToQa(rows) {
+      return rows.slice(1)
+        .filter(r => (r[0] || "").trim() && (r[4] || "").trim())
+        .map(r => ({
+          id: (r[0] || "").trim(),
+          scope: (r[1] || "通用").trim(),
+          category: (r[2] || "其他").trim(),
+          tags: (r[3] || "").trim(),
+          title: (r[4] || "").trim(),
+          symptom: (r[5] || "").trim(),
+          rca: (r[6] || "").trim(),
+          userSteps: (r[7] || "").trim(),
+          misSteps: (r[8] || "").trim(),
+          level: (r[9] || "L2-需遠端介入").trim(),
+          updated: (r[10] || "").trim()
+        }));
+    }
+
+    // 自動從 Google Sheets 發佈的 CSV 同步最新資料
+    async function syncFromGoogleSheet() {
+      const countEl = document.getElementById("resultCount");
+      try {
+        if (countEl) countEl.textContent += "（雲端同步中...）";
+        const bustUrl = `${SHEET_CSV_URL}&_t=${Date.now()}`;
+        const res = await fetch(bustUrl, { cache: "no-store" });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+
+        const csvText = await res.text();
+        const rows = parseCSV(csvText);
+        if (rows.length < 2) return;
+
+        const synced = mapCsvRowsToQa(rows);
+        if (synced.length > 0) {
+          qaData = synced;
+          localStorage.setItem(STORAGE_KEY, JSON.stringify(qaData));
+          renderList();
+        }
+      } catch (err) {
+        console.warn("Google 試算表自動同步失敗，維持本機快取資料：", err);
+        renderList();
       }
     }
-  } catch (err) {
-    console.warn("讀取 localStorage 失敗，改用預設資料：", err);
-  }
-  return defaultQaData;
-})();
-    let showMis = false; // 預設上鎖隱藏
 
     function updateLockButton() {
       const btn = document.getElementById("toggleMisBtn");
@@ -402,7 +445,7 @@ let qaData = (() => {
     function toggleMisMode() {
       if (!showMis) {
         const input = prompt("請輸入 MIS 進階指令解鎖密碼：");
-        if (input === null) return; // 按取消
+        if (input === null) return;
         if (input !== MIS_UNLOCK_PASSCODE) {
           alert("❌ 密碼錯誤，無法顯示 MIS 進階指令！");
           return;
@@ -502,7 +545,7 @@ let qaData = (() => {
       `).join("");
     }
 
-    // 解析 Google Sheets 匯出的 CSV 檔案
+    // 保留手動匯入本地 CSV 備援功能
     document.getElementById("csvFileInput").addEventListener("change", function(e) {
       const file = e.target.files[0];
       if (!file) return;
@@ -513,19 +556,7 @@ let qaData = (() => {
           alert("CSV 檔案內容為空或格式不符！");
           return;
         }
-        const imported = rows.slice(1).filter(r => r[0] && r[4]).map(r => ({
-          id: r[0] || "",
-          scope: r[1] || "通用",
-          category: r[2] || "其他",
-          tags: r[3] || "",
-          title: r[4] || "",
-          symptom: r[5] || "",
-          rca: r[6] || "",
-          userSteps: r[7] || "",
-          misSteps: r[8] || "",
-          level: r[9] || "L2-需遠端介入",
-          updated: r[10] || ""
-        }));
+        const imported = mapCsvRowsToQa(rows);
         if (imported.length > 0) {
           qaData = imported;
           localStorage.setItem(STORAGE_KEY, JSON.stringify(qaData));
@@ -559,6 +590,7 @@ let qaData = (() => {
 
     updateLockButton();
     renderList();
+    syncFromGoogleSheet();
   </script>
 </body>
 </html>
